@@ -9,9 +9,12 @@ let package = Package(
     dependencies: [
         // Strict reading: a key a design does not have is refused, by name.
         .package(url: "https://github.com/arraypress/swift-recipe-kit.git", from: "0.3.0"),
+        // The PDF twin: Quick Look's preview, printed by WebKit.
+        .package(url: "https://github.com/arraypress/swift-pdf-tools.git", from: "0.4.0"),
     ],
     targets: [
-        .target(name: "DeckKit", dependencies: [.product(name: "RecipeKit", package: "swift-recipe-kit")],
+        .target(name: "DeckKit", dependencies: [.product(name: "RecipeKit", package: "swift-recipe-kit"),
+                               .product(name: "PDFTools", package: "swift-pdf-tools")],
                 resources: [.process("Resources")]),
         .testTarget(name: "DeckKitTests", dependencies: ["DeckKit"]),
     ]

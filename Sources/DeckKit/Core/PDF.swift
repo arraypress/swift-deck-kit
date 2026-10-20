@@ -6,81 +6,100 @@
 //
 
 import Foundation
+import PDFTools
 
-/// A PDF twin of a `.pptx`, made by LibreOffice.
+/// A PDF twin of a `.pptx`, rendered by macOS itself.
 ///
 /// From the written file, so it shows what a reader gets — the same test
-/// the previews pass. LibreOffice is optional: `brew install --cask
-/// libreoffice` puts it where this looks.
+/// the previews pass, through the same renderer. Quick Look's full preview
+/// of a `.pptx` (`qlmanage -p`, not the `-t` thumbnail) is one HTML page
+/// holding **every** slide, with pictures and native charts beside it as
+/// attachments; WebKit prints it a slide to a page. Nothing to install, and
+/// the text stays text.
+///
+/// It inherits Quick Look's limits: a native pie is one undivided circle,
+/// as it is in the previews. `[chart pie drawn]` is the way round.
 public enum PDF {
 
-    /// LibreOffice's command-line binary, if it is installed.
-    public static var libreOffice: URL? {
-        [
-            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-            NSHomeDirectory() + "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-            "/opt/homebrew/bin/soffice",
-            "/usr/local/bin/soffice",
-        ].map(URL.init(fileURLWithPath:)).first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-
     /// Renders `pptx` to `destination`, replacing it. Returns the size.
-    ///
-    /// **Headless LibreOffice on macOS resolves none of the system fonts by
-    /// itself** — measured: every face fell to Liberation or a serif — so it
-    /// is handed a fontconfig file naming the system font folders, and a
-    /// profile of its own so it neither touches nor waits for a running
-    /// copy.
+    @MainActor
     @discardableResult
-    public static func render(_ pptx: URL, to destination: URL) throws -> Int {
-        guard let soffice = libreOffice else { throw DeckError.noLibreOffice }
+    public static func render(_ pptx: URL, to destination: URL) async throws -> Int {
         let work = FileManager.default.temporaryDirectory
             .appendingPathComponent("deck-pdf-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
 
-        /// The font cache and LibreOffice's profile persist between runs:
-        /// scanning every system font and building a profile is most of a
-        /// first conversion's ten seconds, and neither changes.
-        let caches = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                      ?? FileManager.default.temporaryDirectory).appendingPathComponent("deck")
-        try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
-        let fonts = work.appendingPathComponent("fonts.conf")
-        try fontConfiguration(cache: caches.appendingPathComponent("fontconfig").path)
-            .write(to: fonts, atomically: true, encoding: .utf8)
+        try quickLook(pptx, into: work)
 
-        let process = Process()
-        process.executableURL = soffice
-        process.arguments = ["--headless", "-env:UserInstallation=file://\(caches.path)/libreoffice",
-                             "--convert-to", "pdf", "--outdir", work.path, pptx.path]
-        var environment = ProcessInfo.processInfo.environment
-        environment["FONTCONFIG_FILE"] = fonts.path
-        process.environment = environment
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { throw DeckError.pdfFailed("could not start LibreOffice: \(error.localizedDescription)") }
-        process.waitUntilExit()
-
-        let produced = work.appendingPathComponent(pptx.deletingPathExtension().lastPathComponent + ".pdf")
-        guard FileManager.default.fileExists(atPath: produced.path) else {
-            throw DeckError.pdfFailed("LibreOffice exited \(process.terminationStatus) and wrote nothing")
+        /// qlmanage names its output `<input>.qlpreview`, inside `-o`.
+        let preview = work.appendingPathComponent(pptx.lastPathComponent + ".qlpreview")
+            .appendingPathComponent("Preview.html")
+        guard let html = try? String(contentsOf: preview, encoding: .utf8) else {
+            throw DeckError.pdfFailed("Quick Look produced no preview of \(pptx.lastPathComponent)")
         }
-        try? FileManager.default.removeItem(at: destination)
-        do { try FileManager.default.moveItem(at: produced, to: destination) }
+        guard let size = slideSize(in: html) else {
+            throw DeckError.pdfFailed("Quick Look's preview did not say how big a slide is")
+        }
+        do { try paged(html, size: size).write(to: preview, atomically: true, encoding: .utf8) }
+        catch { throw DeckError.pdfFailed("could not prepare the preview: \(error.localizedDescription)") }
+
+        let data: Data
+        do {
+            data = try await PDFTools.renderHTML(preview, options: .init(pageSize: size, margin: 0, settle: 0.3))
+        } catch {
+            throw DeckError.pdfFailed(error.localizedDescription)
+        }
+        do { try data.write(to: destination, options: .atomic) }
         catch { throw DeckError.cannotWrite(destination.path) }
-        return (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int) ?? 0
+        return data.count
     }
 
-    /// The font folders macOS keeps, plus LibreOffice's own.
-    static func fontConfiguration(cache: String) -> String {
-        let folders = [
-            "/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts",
-            NSHomeDirectory() + "/Library/Fonts",
-            "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype",
-        ]
-        return """
-            <?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-            <fontconfig>\(folders.map { "<dir>\($0)</dir>" }.joined())<cachedir>\(cache)</cachedir></fontconfig>
+    /// The slide's size in points, as the preview's own stylesheet gives it
+    /// — `div.slide, div.loading-slide { width: 960; height: 540;}` — so a
+    /// 4:3 deck comes out 720 × 540 without being told.
+    static func slideSize(in html: String) -> CGSize? {
+        guard let rule = html.range(of: #"div\.slide, div\.loading-slide\s*\{\s*width:\s*(\d+(?:\.\d+)?);\s*height:\s*(\d+(?:\.\d+)?)"#,
+                                    options: .regularExpression) else { return nil }
+        let numbers = html[rule].split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+        guard numbers.count == 2, numbers[0] > 0, numbers[1] > 0 else { return nil }
+        return CGSize(width: numbers[0], height: numbers[1])
+    }
+
+    /// The preview, made to print a slide to a page.
+    ///
+    /// Quick Look lays the slides out for a screen: stacked, five points
+    /// apart, on a grey ground. Its print styles drop the grey and the
+    /// shadows, but not the gaps or the body's margin. And without `exact`
+    /// colour WebKit prints no backgrounds at all — measured: every ground
+    /// came out white and white type was darkened to grey to stay legible.
+    static func paged(_ html: String, size: CGSize) -> String {
+        let css = """
+            <style type="text/css">
+            @page { size: \(Int(size.width))px \(Int(size.height))px; margin: 0 }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important }
+            html, body { margin: 0 !important; padding: 0 !important; background: none !important }
+            div.slide { margin: 0 !important; -webkit-box-shadow: none !important; box-shadow: none !important;
+                        break-after: page }
+            div.loading-slide { display: none !important }
+            </style>
             """
+        guard let end = html.range(of: "</head>", options: .caseInsensitive) else { return css + html }
+        return html.replacingCharacters(in: end.lowerBound..<end.lowerBound, with: css)
+    }
+
+    private static func quickLook(_ file: URL, into directory: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/qlmanage")
+        process.arguments = ["-p", "-o", directory.path, file.path]
+        /// Silenced: qlmanage is chatty on stdout and writes plugin warnings
+        /// to stderr even when it succeeds.
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { throw DeckError.pdfFailed("could not start qlmanage: \(error.localizedDescription)") }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw DeckError.pdfFailed("qlmanage exited \(process.terminationStatus)")
+        }
     }
 }

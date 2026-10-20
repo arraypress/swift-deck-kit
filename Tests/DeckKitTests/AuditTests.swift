@@ -10,6 +10,7 @@ import CoreGraphics
 import ImageIO
 import Foundation
 import ImageIO
+import PDFKit
 import XCTest
 @testable import DeckKit
 
@@ -659,18 +660,63 @@ final class TimingTests: XCTestCase {
 
 final class PDFTests: XCTestCase {
 
-    func testTheFontConfigurationNamesTheSystemFolders() {
-        let conf = PDF.fontConfiguration(cache: "/tmp/x")
-        XCTAssertTrue(conf.contains("<dir>/System/Library/Fonts</dir>"))
-        XCTAssertTrue(conf.contains("<cachedir>/tmp/x</cachedir>"))
+    /// One point of a page as 0–255 RGB, counted from the top left, drawn
+    /// over white as a viewer would.
+    private func pixel(_ page: PDFPage, x: Int, y: Int) -> [Int] {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let box = page.bounds(for: .mediaBox)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        context.translateBy(x: -CGFloat(x), y: -(box.height - 1 - CGFloat(y)))
+        page.draw(with: .mediaBox, to: context)
+        return bytes.prefix(3).map(Int.init)
     }
 
-    func testWithoutLibreOfficeTheErrorSaysSo() {
-        // Only meaningful where it is not installed; where it is, render.
-        guard PDF.libreOffice == nil else { return }
-        XCTAssertThrowsError(try PDF.render(URL(fileURLWithPath: "/nowhere.pptx"), to: URL(fileURLWithPath: "/nowhere.pdf"))) {
-            guard case DeckError.noLibreOffice = $0 else { return XCTFail("\($0)") }
-        }
+    func testTheSlideSizeIsReadFromThePreview() {
+        let html = "<style>div.slide, div.loading-slide { width: 720; height: 540;}</style>"
+        XCTAssertEqual(PDF.slideSize(in: html), CGSize(width: 720, height: 540))
+        XCTAssertNil(PDF.slideSize(in: "<html></html>"))
+    }
+
+    func testThePagedPreviewPrintsASlideToAPage() {
+        let html = PDF.paged("<html><head></head><body></body></html>", size: CGSize(width: 960, height: 540))
+        XCTAssertTrue(html.contains("@page { size: 960px 540px; margin: 0 }"))
+        XCTAssertTrue(html.contains("break-after: page"))
+        XCTAssertTrue(html.contains("print-color-adjust: exact"))
+        XCTAssertLessThan(html.range(of: "<style")!.lowerBound, html.range(of: "</head>")!.lowerBound)
+    }
+
+    /// The whole path, no LibreOffice: a page per slide, at the slide's
+    /// size, with the text still text.
+    @MainActor
+    func testADeckRendersAPagePerSlide() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("deck-pdf-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let deck = Markdown.deck(from: "# PDFPROBE title\n\n## Second\n\n- a point\n\n## Third\n\n= 91 | tools installed\n")
+        let pptx = dir.appendingPathComponent("probe.pptx")
+        try DeckWriter.write(deck, design: try Designs.named("aurora"), to: pptx)
+
+        let target = dir.appendingPathComponent("probe.pdf")
+        let bytes = try await PDF.render(pptx, to: target)
+        XCTAssertGreaterThan(bytes, 0)
+
+        let doc = try XCTUnwrap(PDFDocument(url: target))
+        XCTAssertEqual(doc.pageCount, 3, "one page per slide, no blank trailer")
+        let box = try XCTUnwrap(doc.page(at: 0)).bounds(for: .mediaBox)
+        XCTAssertEqual(box.width, 960, accuracy: 1)
+        XCTAssertEqual(box.height, 540, accuracy: 1)
+        XCTAssertTrue(doc.string?.contains("PDFPROBE title") ?? false, "the text layer survives")
+        XCTAssertTrue(doc.page(at: 2)?.string?.contains("tools installed") ?? false, "slide three is on page three")
+
+        // The far corner is the design's dark ground: the slide fills the
+        // page and its background printed. Either failure leaves it white.
+        let corner = pixel(try XCTUnwrap(doc.page(at: 1)), x: 955, y: 535)
+        XCTAssertTrue(corner.allSatisfy { $0 < 64 }, "\(corner)")
     }
 }
 

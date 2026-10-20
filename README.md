@@ -110,13 +110,16 @@ Added after the audit, each measured the same way:
   schema and by a LibreOffice round-trip, which re-exported every click,
   target and paragraph range. That is the honest limit from this machine.
 - **A PDF twin** (`PDF.render`, `deck make --pdf`, `deck pdf`) through
-  LibreOffice, from the written file. **Headless LibreOffice on macOS
-  resolves none of the system fonts by itself** — every face fell to
-  Liberation or a serif — because headless it uses fontconfig, not CoreText,
-  and its fontconfig knows only the fonts it ships. Handed a configuration
-  naming the system font folders it embeds Avenir Next, Menlo, Futura,
-  Impact; the cache and profile persist under `~/Library/Caches/deck` so the
-  second run is quick.
+  Quick Look, from the written file — nothing to install. `qlmanage -p` (the
+  full preview, not the `-t` thumbnail) writes **every** slide as one HTML
+  page, pictures and native charts beside it as attachments, and
+  [swift-pdf-tools](https://github.com/arraypress/swift-pdf-tools) prints it
+  through WebKit a slide to a page, at the slide's own size — 960 × 540, or
+  720 × 540 for 4:3. The text stays text, in the designed faces. Two things
+  had to be put right, both measured: without `print-color-adjust: exact`
+  every ground printed white, and WebKit's print shrink left each slide at
+  80% of its page. It shares Quick Look's limits, so a native pie is one
+  circle here too — `[chart pie drawn]` is the way round.
 
 ## Verified against the specification
 
