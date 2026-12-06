@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arraypress/swift-pdf-tools.git",
       "state" : {
-        "revision" : "5a5b9cd2aab278205bd0fdda0632efe6627fb562",
-        "version" : "0.4.0"
+        "revision" : "c22b6aa77b4bd36d3c76a160cea491cdd78de82f",
+        "version" : "0.5.0"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arraypress/swift-recipe-kit.git",
       "state" : {
-        "revision" : "871f85644c11c811e3befb49762f93c03b94f6fa",
-        "version" : "0.3.0"
+        "revision" : "602320faf22a10f49d72a91c7f515df9fd854298",
+        "version" : "0.3.1"
       }
     }
   ],
