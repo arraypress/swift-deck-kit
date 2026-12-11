@@ -109,7 +109,7 @@ Added after the audit, each measured the same way:
   Look and a PDF render a still frame, so these are checked against the
   schema and by a LibreOffice round-trip, which re-exported every click,
   target and paragraph range. That is the honest limit from this machine.
-- **A PDF twin** (`PDF.render`, `deck make --pdf`, `deck pdf`) through
+- **A PDF twin** (`PDF.render`, `press deck make --pdf`, `press deck pdf`) through
   Quick Look, from the written file — nothing to install. `qlmanage -p` (the
   full preview, not the `-t` thumbnail) writes **every** slide as one HTML
   page, pictures and native charts beside it as attachments, and

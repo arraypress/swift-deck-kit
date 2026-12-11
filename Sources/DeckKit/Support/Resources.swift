@@ -12,7 +12,7 @@ import Foundation
 /// SwiftPM's generated `Bundle.module` looks beside the path the executable
 /// was **invoked** by. Homebrew installs the binary and its bundle in
 /// `libexec/` and puts a symlink in `bin/`, so the accessor looked in `bin/`,
-/// found nothing, and the installed tool trapped on its first `deck make` —
+/// found nothing, and the installed tool trapped on its first `press deck make` —
 /// after every release probe had passed, because the probes run the binary
 /// where it was built. This looks beside the executable's real path first.
 enum Resources {

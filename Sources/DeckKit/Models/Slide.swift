@@ -68,7 +68,7 @@ public enum Slide: Sendable {
     /// alike (Quick Look cannot draw a native pie).
     case chart(String?, kind: ChartKind, rows: [[String]], header: Bool, native: Bool, note: String?)
 
-    /// The heading, for a contents listing and for `deck check`.
+    /// The heading, for a contents listing and for `press deck check`.
     public var heading: String? {
         switch self {
         case let .title(text, _), let .points(text, _, _),
